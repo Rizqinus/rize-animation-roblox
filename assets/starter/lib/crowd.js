@@ -34,7 +34,7 @@ export function randomFace(r, { adult = false } = {}) {
 }
 
 export function createCrowd(E, AV, o = {}) {
-  const { count = 20, area = [-3, 1, 3, 4], seed = 5, variants = 8, faceToward = null, avoid = [], minGap = 0.55 } = o;
+  const { count = 20, area = [-3, 1, 3, 4], seed = 5, variants = 8, faceToward = null, avoid = [], minGap = 0.55, rig = 'r6' } = o;
   const r = CT.rng(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
   const faces = Array.from({ length: 6 }, (_, i) => CT.faceSheet({ cell: 128, ...randomFace(r, { adult: i >= 3 }) }));   // small: extras are never in close-up
@@ -53,7 +53,7 @@ export function createCrowd(E, AV, o = {}) {
         avoid.some(([px, py, pr]) => Math.hypot(px - x, py - y) < (pr ?? minGap))) continue;
     const kid = r() < 0.55;
     const P = AV.buildAvatar('extra' + people.length, {
-      outfit: outfits[people.length % variants], faces: faces[(kid ? 0 : 3) + Math.floor(r() * 3)], skin: pick(SKINS),
+      rig, outfit: outfits[people.length % variants], faces: faces[(kid ? 0 : 3) + Math.floor(r() * 3)], skin: pick(SKINS),
       hair: randomHair(r, pick(HAIRS)), scale: kid ? 0.86 + r() * 0.1 : 1.05 + r() * 0.15, seed: Math.floor(r() * 1000),
     });
     const base = faceToward ? headingTo(faceToward[0] - x, faceToward[1] - y) + (r() - 0.5) * 0.5 : r() * Math.PI * 2;

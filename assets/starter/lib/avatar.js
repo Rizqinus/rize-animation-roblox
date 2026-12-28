@@ -7,7 +7,7 @@ import { rng } from './codetex.js';
 
 export const S = 0.25;   // one stud in metres. Torso 2x2x1 studs, legs 1x2x1, arms 0.8 wide, head 1.25.
 export const EXPR = { smile: 0, surprised: 1, smirk: 2, sad: 3, sleep: 4, laugh: 5, mischief: 6, scared: 7 };
-export const PARTS = ['leg_L', 'leg_R', 'arm_L', 'arm_R', 'neck', 'hips'];
+export const PARTS = ['leg_L', 'leg_R', 'arm_L', 'arm_R', 'knee_L', 'knee_R', 'ankle_L', 'ankle_R', 'elbow_L', 'elbow_R', 'chest', 'neck', 'hips'];
 const PI = Math.PI;
 const C = (hex) => new THREE.Color(hex);
 
@@ -78,21 +78,46 @@ export function createAvatarKit(engine) {
     };
     const root = piv(name, [0, 0, 0], engine.SET);       // root = between the feet, on the floor
     root.scale.setScalar(o.scale);
+    const rig = o.rig ?? 'r15';
+    if (!['r6', 'r15'].includes(rig)) throw new Error('rig must be r6 or r15');
     const hips = piv(name + '_hips', [0, 0, 2 * S], root);
-    const P = { root, hips, scale: o.scale };
+    const chest = piv(name + '_chest', [0, 0, 0], hips);
+    const P = { root, hips, chest, scale: o.scale, rig };
+    // Preserve the continuous clothing UVs across articulated segments.
+    function segment(w, d, h, bottom, total) {
+      const g = uvBlockGeo(w, d, h, Math.min(0.008, h / 5));
+      const uv = g.attributes.uv, sideCount = uv.count / 6;
+      for (let i = 0; i < 4 * sideCount; i++) uv.setY(i, (bottom + uv.getY(i) * h) / total);
+      uv.needsUpdate = true;
+      return g;
+    }
     for (const [sd, sx] of [['L', 1], ['R', -1]]) {        // L = character's left (+x when facing -y)
       const lp = piv(name + '_leg_' + sd, [(sx * S) / 2, 0, 0], hips);
-      part(uvBlockGeo(S - 0.002, S, 2 * S), leg, [0, 0, -S], lp);
+      if (rig === 'r6') part(uvBlockGeo(S - 0.002, S, 2 * S), leg, [0, 0, -S], lp);
+      else {
+        part(segment(S - 0.002, S, S, S, 2 * S), leg, [0, 0, -S / 2], lp);
+        const knee = piv(name + '_knee_' + sd, [0, 0, -S], lp);
+        part(segment(S - 0.002, S, 0.7 * S, 0.3 * S, 2 * S), leg, [0, 0, -0.35 * S], knee);
+        const ankle = piv(name + '_ankle_' + sd, [0, 0, -0.7 * S], knee);
+        part(segment(S - 0.002, S, 0.3 * S, 0, 2 * S), leg, [0, 0, -0.15 * S], ankle);
+        P['knee_' + sd] = knee; P['ankle_' + sd] = ankle;
+      }
       P['leg_' + sd] = lp;
     }
-    part(uvBlockGeo(2 * S, S, 2 * S), [side, side, back, front, side, side], [0, 0, S], hips);
+    part(uvBlockGeo(2 * S, S, 2 * S), [side, side, back, front, side, side], [0, 0, S], chest);
     const aw = 0.8 * S;
     for (const [sd, sx] of [['L', 1], ['R', -1]]) {        // shoulder pivot; arm hangs down -z
-      const sp = piv(name + '_arm_' + sd, [sx * (S + aw / 2), 0, 1.5 * S], hips);
-      part(uvBlockGeo(aw - 0.002, aw, 2 * S), [arm, arm, arm, arm, arm, skinM], [0, 0, -0.5 * S], sp);
+      const sp = piv(name + '_arm_' + sd, [sx * (S + aw / 2), 0, 1.5 * S], chest);
+      if (rig === 'r6') part(uvBlockGeo(aw - 0.002, aw, 2 * S), [arm, arm, arm, arm, arm, skinM], [0, 0, -0.5 * S], sp);
+      else {
+        part(segment(aw - 0.002, aw, 1.25 * S, 0.75 * S, 2 * S), arm, [0, 0, -0.125 * S], sp);
+        const elbow = piv(name + '_elbow_' + sd, [0, 0, -0.75 * S], sp);
+        part(segment(aw - 0.002, aw, S, 0, 2 * S), [arm, arm, arm, arm, arm, skinM], [0, 0, -0.375 * S], elbow);
+        P['elbow_' + sd] = elbow;
+      }
       P['arm_' + sd] = sp;
     }
-    const neck = piv(name + '_neck', [0, 0, 2 * S + 0.004], hips);
+    const neck = piv(name + '_neck', [0, 0, 2 * S + 0.004], chest);
     const hs = 1.25 * S, hz = hs / 2, half = hs / 2;
     part(new RoundedBoxGeometry(hs, hs * 0.97, hs, 5, 0.085), skinM, [0, 0, hz], neck);
     // face sticker: a plane just in front of the head (-y), showing one cell of the 4x2 sheet

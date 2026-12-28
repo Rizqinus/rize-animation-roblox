@@ -1,6 +1,8 @@
 // anim.js: keyframe tracks, pose keys, camera cuts and the phase ripple effect.
 import * as THREE from 'three';
-import { PARTS } from './avatar.js';
+import { PARTS, S } from './avatar.js';
+import { blendPoses, sampleStride, solveLeg, smoothstep, smootherstep } from './motion.js';
+import { solveArm } from './ik.js';
 
 // track([[frame, value | [values]], ...], mode): 'bezier' (default), 'linear' or 'constant' (holds; expressions).
 // 'bezier' is Blender's auto-clamped Bezier, approximated with cubic Hermite: slopes from the neighbours, flat at
@@ -44,9 +46,11 @@ export const headingTo = (dx, dy) => Math.atan2(dy, dx) + Math.PI / 2;
 //   A.apply(f, kit)   -> sets every pivot, the phase and the expression for frame f
 // pose(): every part not named goes back to [0, 0, 0] at that key, so each pose is complete.
 export function actor(P) {
-  const k = { loc: [], rot: [], phase: [], expr: [], pose: Object.fromEntries(PARTS.map((p) => [p, []])) };
+  const k = { loc: [], rot: [], phase: [], expr: [], strides: [], reaches: [], pose: Object.fromEntries(PARTS.map((p) => [p, []])) };
   let built = null;
-  const name = { legL: 'leg_L', legR: 'leg_R', armL: 'arm_L', armR: 'arm_R', neck: 'neck', hips: 'hips' };
+  const name = { legL: 'leg_L', legR: 'leg_R', armL: 'arm_L', armR: 'arm_R',
+    kneeL: 'knee_L', kneeR: 'knee_R', ankleL: 'ankle_L', ankleR: 'ankle_R',
+    elbowL: 'elbow_L', elbowR: 'elbow_R', chest: 'chest', neck: 'neck', hips: 'hips' };
   const A = {
     P,
     loc: (f, v) => (k.loc.push([f, v]), A),
@@ -55,8 +59,30 @@ export function actor(P) {
     expr: (f, v) => (k.expr.push([f, v]), A),
     pose(f, o = {}) {
       for (const p of PARTS) k.pose[p].push([f, [0, 0, 0]]);
-      for (const [key, v] of Object.entries(o)) { const arr = k.pose[name[key]]; arr[arr.length - 1] = [f, v]; }
+      for (const [key, v] of Object.entries(o)) {
+        const arr = k.pose[name[key]];
+        if (!arr) throw new Error('Unknown pose channel: ' + key);
+        arr[arr.length - 1] = [f, v];
+      }
       return A;
+    },
+    blend(f, layers) { return A.pose(f, blendPoses(layers)); },
+    // Target and pole are in hips-local coordinates. Ease the hand onto a prop
+    // over the first/last blend frames. Targets are clamped to the arm's reach.
+    reach(f0, f1, side, target, { pole = [0, 1, 0], blend = 6 } = {}) {
+      if (P.rig !== 'r15' || !['L', 'R'].includes(side) || !(f1 > f0) || !(blend > 0))
+        throw new Error('reach() requires an r15 rig, L/R side and a valid frame range');
+      k.reaches.push({ f0, f1, side, target: [...target], pole: [...pole], blend });
+      return A;
+    },
+    // Articulated locomotion with distance-driven foot plants. Use a shorter stride and
+    // higher lift for running. Coordinates and z are world-space, stride is avatar-local.
+    stride(f0, f1, p0, p1, { stride = 0.5, stance = 0.6, lift = 0.065, z = 0 } = {}) {
+      if (P.rig !== 'r15') throw new Error('stride() requires an r15 rig');
+      if (!(f1 > f0 && stride > 0 && stance > 0 && stance < 1)) throw new RangeError('Invalid stride segment');
+      const dx = p1[0] - p0[0], dy = p1[1] - p0[1], h = headingTo(dx, dy);
+      k.strides.push({ f0, f1, p0: [...p0], dx, dy, h, z, stride, stance, lift });
+      return A.loc(f0, [...p0, z]).loc(f1, [...p1, z]).rot(f0, [0, 0, h]).rot(f1, [0, 0, h]);
     },
     // walk(f0, f1, [x0, y0], [x1, y1], { step, amp, z }): root moves at an even pace (easing in and out at the
     // ends), facing the direction of travel; legs and arms swing every `step` frames (4 = hurry, 6 = stroll).
@@ -73,7 +99,8 @@ export function actor(P) {
       built = {
         loc: k.loc.length ? track(k.loc) : null, rot: k.rot.length ? track(k.rot) : null,
         phase: k.phase.length ? track(k.phase) : null, expr: k.expr.length ? track(k.expr, 'constant') : null,
-        pose: Object.fromEntries(PARTS.filter((p) => k.pose[p].length).map((p) => [p, track(k.pose[p])])),
+        pose: Object.fromEntries(PARTS.filter((p) => k.pose[p].length && P[p]).map((p) => [p, track(k.pose[p])])),
+        strides: k.strides, reaches: k.reaches,
       };
       return built;
     },
@@ -81,7 +108,50 @@ export function actor(P) {
       const b = built || A.build();
       if (b.loc) P.root.position.set(...at(b.loc, f));
       if (b.rot) P.root.rotation.set(...at(b.rot, f));
-      for (const p of Object.keys(b.pose)) P[p].rotation.set(...at(b.pose[p], f));
+      for (const p of PARTS) if (P[p]) {
+        P[p].rotation.set(...(b.pose[p] ? at(b.pose[p], f) : [0, 0, 0]));
+      }
+      P.hips.position.z = 2 * S;
+      const walk = b.strides.find(s => f >= s.f0 && f <= s.f1);
+      if (walk) {
+        const { f0, f1, p0, dx, dy, h, z, stride, stance, lift } = walk;
+        const u = smootherstep((f - f0) / (f1 - f0)), length = Math.hypot(dx, dy);
+        const distance = length * u / P.scale;
+        const weight = smoothstep(Math.min(distance, length / P.scale - distance) / 0.2);
+        P.root.position.set(p0[0] + dx * u, p0[1] + dy * u, z);
+        P.root.rotation.set(0, 0, h);
+        const feet = ['L', 'R'].map(side => sampleStride(distance, side, { stride, stance, lift }));
+        const reach = 1.7 * S;
+        // Lower the pelvis enough to keep both targets within the two-link reach.
+        const drop = Math.max(0.018, ...feet.map(t => reach - t.lift - Math.sqrt(Math.max(0, reach * reach - t.forward * t.forward)))) * weight;
+        P.hips.position.z -= drop;
+        const chestBase = b.pose.chest ? at(b.pose.chest, f) : [0, 0, 0];
+        const run = Math.max(0, Math.min(1, (0.6 - stance) / 0.2));
+        P.chest.rotation.set(chestBase[0] + (0.08 + 0.16 * run) * weight, chestBase[1],
+          chestBase[2] + 0.07 * Math.sin(distance / stride * 2 * Math.PI) * weight);
+        for (let i = 0; i < 2; i++) {
+          const side = i ? 'R' : 'L', t = feet[i];
+          const target = solveLeg(t.forward * weight, reach - drop - t.lift * weight, S, 0.7 * S);
+          const angles = { ['leg_' + side]: target.hip, ['knee_' + side]: target.knee,
+            ['ankle_' + side]: target.ankle + t.pitch * weight,
+            ['arm_' + side]: t.forward / stride * 2.8 * weight,
+            ['elbow_' + side]: -0.18 * weight };
+          for (const [part, x] of Object.entries(angles)) {
+            const base = b.pose[part] ? at(b.pose[part], f) : [0, 0, 0];
+            P[part].rotation.set(base[0] * (1 - weight) + x * weight, base[1] * (1 - weight), base[2] * (1 - weight));
+          }
+        }
+      }
+      for (const r of b.reaches) if (f >= r.f0 && f <= r.f1) {
+        const w = smoothstep(Math.min(f - r.f0, r.f1 - f) / r.blend);
+        const arm = P['arm_' + r.side], elbow = P['elbow_' + r.side];
+        const inverseChest = P.chest.quaternion.clone().invert();
+        const target = new THREE.Vector3(...r.target).applyQuaternion(inverseChest).toArray();
+        const pole = new THREE.Vector3(...r.pole).applyQuaternion(inverseChest).toArray();
+        const q = solveArm(arm.position.toArray(), target, pole, 0.75 * S, 0.75 * S);
+        arm.quaternion.slerp(q.upper, w);
+        elbow.quaternion.slerp(q.lower, w);
+      }
       if (b.phase) kit.setPhase(P, at(b.phase, f));
       if (b.expr) kit.setExpr(P, at(b.expr, f));
     },

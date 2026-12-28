@@ -5,7 +5,7 @@ license: MIT
 metadata:
   author: Bang Tutorial
   author_url: https://youtube.com/bangtutorial
-  version: "1.7.2"
+  version: "1.8.0"
   updated: "2026-12-28"
 ---
 
@@ -44,6 +44,10 @@ connector; never wait on a connector.
 | sound effects | numpy synthesis, `scripts/sfx.py` | real recordings the user licenses |
 | music | none: the user chooses; their own file goes in sound.json (`from`, `loop`, `fade_out`) | music through a connector |
 | preview + render | three.js in the browser, `serve.py`, `render.py`, ffmpeg | none needed |
+
+## Articulated motion
+
+Avatars default to the original R15-inspired articulated Three.js rig. Set `rig: 'r6'` for the original block limbs. Use `A.stride()` for planted locomotion, `A.blend()` for weighted poses, and `A.reach()` for hand targets. Use `actionPose()` for anticipation, air and landing poses and key the root height separately. Read `references/rig-and-motion.md` for coordinates, examples and limits. Preview `?scene=motion-demo.js` before adapting the motion to the story. Crowd extras default to r6 for performance.
 
 ## Building the film (step 5)
 
@@ -141,6 +145,7 @@ assets/scripts/
   captions.py              captions.json -> burned-in captions, 1 word or 2-3 word chunks (also used by render.py)
   encode.py                frames -> MP4 by hand; --compare a.mp4 b.mp4 for side-by-side checks
 references/
+  rig-and-motion.md          articulated rig, stride, blending and reach API
   script.md  characters.md  sets-and-lighting.md  animation.md  sound.md  render.md
 ```
 

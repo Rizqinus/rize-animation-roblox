@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0 — Articulated motion
+
+- Add R15-inspired jointed avatars with an R6 compatibility option.
+- Add distance-driven strides, leg and hand IK, weighted pose blending and action poses.
+- Add a motion preview scene and keep crowd extras on the lightweight rig by default.
+
 ## 1.7.2 â€” 2026-12-28
 
 **Windows/low-end robustness + fork rebrand (no new deps).**

@@ -18,6 +18,8 @@
 Modes: `bezier` (default, Blender auto-clamped: smooth, flat at the ends and at every peak, no overshoot), `linear`,
 `constant` (holds the value; used for expressions and on/off states).
 
+For articulated joints, planted strides, pose blending and hand IK, see [rig-and-motion.md](rig-and-motion.md). The original walk API below remains supported.
+
 ## Actor API
 
 ```js
